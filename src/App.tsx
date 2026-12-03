@@ -35,6 +35,7 @@ import {
 } from "./utils/colorExtractor";
 import { downloadPaletteCard, getGridDimensions, getDollsDimensions, getMobileDollsDimensions } from "./utils/cardExporter";
 import { HollowPalette } from "./components/HollowPalette";
+import { wikiEmbed, WikiPaletteBar } from "./components/WikiPaletteBar";
 import myQrCode from "./QRcode.png";
 import { computeRayPartition } from "./utils/rayPartition";
 
@@ -246,6 +247,16 @@ export default function App() {
   const [scale, setScale] = useState<number>(12); // Default 12 colors
   const [activeIndex, setActiveIndex] = useState<number>(0);
   const [isExtracting, setIsExtracting] = useState<boolean>(false);
+  const imageRevision = useRef(0);
+  const acceptWikiImage = useCallback((image: HTMLImageElement, url: string, name: string) => {
+    setImages([{id:"wiki-source", name, url, width:image.width, height:image.height}]);
+    setSamplesMap([sampleImagePixels(image, 0, name)]);
+    setActiveIndex(0);
+    setHoveredColor(null);
+    setHoveredIndex(null);
+    setPinnedColor(null);
+    setPinnedIndex(null);
+  }, []);
   
   // Hover & selection states
   const [hoveredColor, setHoveredColor] = useState<PaletteColor | null>(null);
@@ -502,11 +513,13 @@ export default function App() {
 
   // Load a premium default art image on mount
   useEffect(() => {
+    let active = true;
+    const revision = imageRevision.current;
     const loadDefaultImage = async () => {
-      setIsExtracting(true);
-      const defaultUrl = "https://images.unsplash.com/photo-1579783902614-a3fb3927b6a5?q=80&w=800&auto=format&fit=crop";
+      const defaultUrl = import.meta.env.BASE_URL + "artwork.jpg";
       try {
         const img = await loadImage(defaultUrl);
+        if (!active || revision !== imageRevision.current) return;
         const defaultImgObj: UploadedImage = {
           id: "default",
           name: "artwork.jpg",
@@ -523,11 +536,10 @@ export default function App() {
         }
       } catch (e) {
         console.error("Failed to load default image:", e);
-      } finally {
-        setIsExtracting(false);
       }
     };
     loadDefaultImage();
+    return () => { active = false; };
   }, []);
 
   // Extract palette whenever images, samples or scale changes
@@ -843,6 +855,7 @@ export default function App() {
       setIsExtracting(false);
       return;
     }
+    imageRevision.current++;
 
     const hasDefaultOnly = images.length === 1 && images[0].id === "default";
     const baseImages = hasDefaultOnly ? [] : [...images];
@@ -958,6 +971,7 @@ export default function App() {
   };
 
   const clearAll = () => {
+    imageRevision.current++;
     setImages([]);
     setSamplesMap([]);
     setPalette([]);
@@ -1692,12 +1706,12 @@ export default function App() {
     );
   };
 
-  return (
+  const workspace = (
     <div
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`h-screen w-screen flex ${!isMobile ? "flex-row" : "flex-col"} transition-colors duration-200 rounded-none overflow-hidden select-none ${
+      className={`${wikiEmbed ? "min-h-0 flex-1" : "h-screen"} w-screen flex ${!isMobile ? "flex-row" : "flex-col"} transition-colors duration-200 rounded-none overflow-hidden select-none ${
         darkMode ? "bg-[#090909] text-neutral-100" : "bg-[#FAF9F5] text-neutral-900"
       }`}
       id="spectrum-app"
@@ -3474,4 +3488,8 @@ export default function App() {
 
     </div>
   );
+  return wikiEmbed ? <main className="flex h-dvh flex-col">
+    <WikiPaletteBar images={images} palette={palette} busy={isExtracting} imageRevision={imageRevision} onSource={acceptWikiImage} />
+    {workspace}
+  </main> : workspace;
 }
