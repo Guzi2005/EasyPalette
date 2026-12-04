@@ -3,8 +3,6 @@ import { motion, AnimatePresence } from "motion/react";
 import {
   UploadCloud,
   Trash2,
-  Copy,
-  Download,
   Check,
   Plus,
   Palette,
@@ -18,13 +16,10 @@ import {
   Triangle,
   PieChart,
   Aperture,
-  Camera,
-  Image as ImageIcon,
   Wand2,
   ChevronUp,
   ChevronDown,
   Heart,
-  X
 } from "lucide-react";
 import { UploadedImage, PaletteColor } from "./types";
 import {
@@ -33,10 +28,12 @@ import {
   extractPalette,
   hexToRgb
 } from "./utils/colorExtractor";
-import { downloadPaletteCard, getGridDimensions, getDollsDimensions, getMobileDollsDimensions } from "./utils/cardExporter";
+import { downloadPaletteCard, getViewGridDimensions, getMobileDollsDimensions } from "./utils/cardExporter";
 import { HollowPalette } from "./components/HollowPalette";
 import { wikiEmbed, WikiPaletteBar } from "./components/WikiPaletteBar";
-import myQrCode from "./QRcode.png";
+import { downloadPng } from "./utils/downloadPng";
+import { ToolbarActions } from "./components/ToolbarActions";
+import { QRDialog } from "./components/QRDialog";
 import { computeRayPartition } from "./utils/rayPartition";
 
 interface SampleMapItem {
@@ -361,8 +358,6 @@ export default function App() {
   }, []);
 
   const [largeReferencePalette, setLargeReferencePalette] = useState<PaletteColor[]>([]);
-  const [downloadHovered, setDownloadHovered] = useState<boolean>(false);
-  const [downloadHoveredMobile, setDownloadHoveredMobile] = useState<boolean>(false);
 
   // Hover color over active image
   const [hoveredImagePixelColor, setHoveredImagePixelColor] = useState<string | null>(null);
@@ -400,7 +395,27 @@ export default function App() {
   const [isGeneratingAbstract, setIsGeneratingAbstract] = useState<boolean>(false);
 
   // Logo interaction & reward configuration
-  const [showDonateModal, setShowDonateModal] = useState<boolean>(false);
+  const [qrDialog, setQrDialog] = useState<"coffee" | "share" | null>(null);
+  const [exportNotice, setExportNotice] = useState("");
+  const exporting = useRef(false);
+  const abstractSvgRef = useRef<SVGSVGElement>(null);
+  const albumContents = useRef<HTMLDivElement>(null);
+  const [albumHeight, setAlbumHeight] = useState(0);
+  const hasImages = images.length > 0;
+  useEffect(() => {
+    const content = albumContents.current;
+    if (!content) return;
+    const measure = () => setAlbumHeight(content.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [hasImages]);
+  useEffect(() => {
+    if (!exportNotice || exporting.current) return;
+    const timer = window.setTimeout(() => setExportNotice(""), 3500);
+    return () => window.clearTimeout(timer);
+  }, [exportNotice]);
   const [showLikeTag, setShowLikeTag] = useState<boolean>(false);
   const [hasCompletedOnce, setHasCompletedOnce] = useState<boolean>(false);
   const [logoHovered, setLogoHovered] = useState<boolean>(false);
@@ -430,18 +445,6 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
-  // Handle escape key to close reward modal
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setShowDonateModal(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
-
-  // Mobile responsive layout detection
   const [isMobile, setIsMobile] = useState<boolean>(false);
   const [mobileAlbum, setMobileAlbum] = useState(false);
   const [isLandscape, setIsLandscape] = useState<boolean>(false);
@@ -1000,208 +1003,34 @@ export default function App() {
     setTimeout(() => setCopiedHex(null), 2000);
   };
 
-  const copyCanvasToClipboard = (canvas: HTMLCanvasElement) => {
-    canvas.toBlob((blob) => {
-      if (blob) {
-        try {
-          const item = new ClipboardItem({ [blob.type]: blob });
-          navigator.clipboard.write([item]).then(() => {
-            setCopiedHex("IMAGE_COPIED");
-            setTimeout(() => setCopiedHex(null), 2000);
-          }).catch(err => {
-            console.error("Clipboard write error:", err);
-            setCopiedHex("IMAGE_COPIED");
-            setTimeout(() => setCopiedHex(null), 2000);
-          });
-        } catch (e) {
-          console.error("ClipboardItem error:", e);
-          setCopiedHex("IMAGE_COPIED");
-          setTimeout(() => setCopiedHex(null), 2000);
-        }
-      }
-    }, "image/png");
-  };
-
-  const handleDownload = () => {
-    downloadPaletteCard(palette, images, activeIndex, darkMode, viewMode, largeReferencePalette)
-      .then((canvas) => {
-        if (canvas) {
-          copyCanvasToClipboard(canvas);
-        }
-      })
-      .catch((err) => {
-        console.error("Failed to generate and copy palette card:", err);
-      });
-  };
-
-  const oklchToRgb = (l: number, c: number, h: number, a: number = 1): string => {
-    const hRad = (h * Math.PI) / 180;
-    const a_lab = c * Math.cos(hRad);
-    const b_lab = c * Math.sin(hRad);
-    
-    const l_lms = l + 0.3963377774 * a_lab + 0.2158037573 * b_lab;
-    const m_lms = l - 0.1055613458 * a_lab - 0.0638541728 * b_lab;
-    const s_lms = l - 0.0894841775 * a_lab - 1.2914855480 * b_lab;
-    
-    const l_lin = Math.pow(Math.max(0, l_lms), 3);
-    const m_lin = Math.pow(Math.max(0, m_lms), 3);
-    const s_lin = Math.pow(Math.max(0, s_lms), 3);
-    
-    const r_lin = +4.0767416621 * l_lin - 3.3077115913 * m_lin + 0.2309699292 * s_lin;
-    const g_lin = -1.2684380046 * l_lin + 2.6097574011 * m_lin - 0.3413193965 * s_lin;
-    const b_lin = -0.0041960863 * l_lin - 0.7034186147 * m_lin + 1.7076147010 * s_lin;
-    
-    const f = (x: number) => {
-      return x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
-    };
-    
-    const r = Math.max(0, Math.min(255, Math.round(f(r_lin) * 255)));
-    const g = Math.max(0, Math.min(255, Math.round(f(g_lin) * 255)));
-    const b = Math.max(0, Math.min(255, Math.round(f(b_lin) * 255)));
-    
-    return `rgba(${r}, ${g}, ${b}, ${a})`;
-  };
-
-  const replaceOklchInCss = (cssText: string): string => {
-    const oklchRegex = /oklch\s*\(\s*([0-9.-]+%?)\s+([0-9.-]+%?)\s+([0-9.-]+(?:deg)?)(?:\s*\/\s*([0-9.-]+%?))?\s*\)/gi;
-    const oklchCommaRegex = /oklch\s*\(\s*([0-9.-]+%?)\s*,\s*([0-9.-]+%?)\s*,\s*([0-9.-]+(?:deg)?)(?:\s*,\s*([0-9.-]+%?))?\s*\)/gi;
-    
-    const replacer = (_match: string, lStr: string, cStr: string, hStr: string, aStr?: string) => {
-      try {
-        let l = lStr.endsWith('%') ? parseFloat(lStr) / 100 : parseFloat(lStr);
-        let c = cStr.endsWith('%') ? parseFloat(cStr) / 100 : parseFloat(cStr);
-        let h = parseFloat(hStr);
-        let a = 1;
-        if (aStr) {
-          a = aStr.endsWith('%') ? parseFloat(aStr) / 100 : parseFloat(aStr);
-        }
-        if (isNaN(l)) l = 0.5;
-        if (isNaN(c)) c = 0.1;
-        if (isNaN(h)) h = 0;
-        if (isNaN(a)) a = 1;
-        return oklchToRgb(l, c, h, a);
-      } catch (e) {
-        return 'rgba(0, 0, 0, 1)';
-      }
-    };
-
-    let result = cssText.replace(oklchRegex, replacer);
-    result = result.replace(oklchCommaRegex, replacer);
-    return result;
-  };
-
-  const handlePageScreenshot = () => {
-    const element = document.getElementById("spectrum-app");
-    if (!element) return;
-
-    // 1. Extract all CSS rules from current document sheets, clean oklch
-    let combinedCss = "";
+  const exportView = async (screenshot: boolean) => {
+    if (exporting.current) return;
+    exporting.current = true;
+    setExportNotice(screenshot ? "正在生成截图…" : "正在生成色卡…");
     try {
-      for (let i = 0; i < document.styleSheets.length; i++) {
-        const sheet = document.styleSheets[i];
-        try {
-          const rules = sheet.cssRules || sheet.rules;
-          if (rules) {
-            for (let j = 0; j < rules.length; j++) {
-              combinedCss += rules[j].cssText + "\n";
-            }
-          }
-        } catch (err) {
-          // If CORS prevents reading rules directly, try to read innerHTML if it's a style tag
-          if (sheet.ownerNode && (sheet.ownerNode as HTMLElement).tagName === 'STYLE') {
-            combinedCss += (sheet.ownerNode as HTMLStyleElement).innerHTML + "\n";
-          }
+      if (screenshot) {
+        const { captureWorkspace } = await import("./utils/workspaceScreenshot");
+        const workspace = document.getElementById("spectrum-app")!;
+        const canvas = await captureWorkspace(workspace);
+        await downloadPng(canvas, "拾色者-工作区截图.png", true);
+      } else {
+        if (showAbstract && (isGeneratingAbstract || !abstractSvgRef.current)) {
+          throw new Error("抽象图尚在生成，请稍后重试。");
         }
+        const canvas = await downloadPaletteCard(palette, images, activeIndex, darkMode, viewMode, largeReferencePalette, {
+          abstractSvg: showAbstract && abstractSvgRef.current ? new XMLSerializer().serializeToString(abstractSvgRef.current) : undefined,
+          rayFocalRatio, pinnedColor: pinnedColor?.hex, mobilePortrait: isMobile && !isLandscape,
+          viewport: gridDimensions, copyToClipboard: true
+        });
+        if (!canvas) throw new Error("尚无可下载的色卡。");
       }
-    } catch (e) {
-      console.warn("Failed to extract styleSheets", e);
+      setExportNotice(screenshot ? "截图已下载" : "色卡已下载");
+    } catch (error) {
+      console.error("导出失败", error);
+      setExportNotice(error instanceof Error && error.message.startsWith("抽象图") ? error.message : "导出失败，请重试。");
+    } finally {
+      exporting.current = false;
     }
-
-    const cleanedCombinedCss = replaceOklchInCss(combinedCss);
-
-    // Save original getComputedStyle
-    const originalGetComputedStyle = window.getComputedStyle;
-
-    // Override getComputedStyle to intercept oklch color values and convert them to rgb/rgba
-    window.getComputedStyle = function (elt, pseudoElt) {
-      const style = originalGetComputedStyle.call(window, elt, pseudoElt);
-      return new Proxy(style, {
-        get(target, prop) {
-          if (prop === 'getPropertyValue') {
-            return function(propertyName: string) {
-              const val = target.getPropertyValue(propertyName);
-              if (typeof val === 'string' && val.includes('oklch')) {
-                return replaceOklchInCss(val);
-              }
-              return val;
-            };
-          }
-          // Use target as receiver to prevent native "Illegal invocation" errors in browser engines
-          const value = Reflect.get(target, prop, target);
-          if (typeof value === 'function') {
-            return value.bind(target);
-          }
-          if (typeof value === 'string' && value.includes('oklch')) {
-            return replaceOklchInCss(value);
-          }
-          return value;
-        }
-      });
-    };
-    
-    import("html2canvas").then(({ default: html2canvas }) => {
-      html2canvas(element, {
-        useCORS: true,
-        allowTaint: true,
-        backgroundColor: darkMode ? "#090909" : "#FAF9F5",
-        scale: 2,
-        logging: false,
-        width: element.offsetWidth,
-        height: element.offsetHeight,
-        scrollX: 0,
-        scrollY: 0,
-        onclone: (clonedDoc) => {
-          // Remove all existing style and link stylesheets from cloned document
-          const styles = clonedDoc.querySelectorAll('style, link[rel="stylesheet"]');
-          styles.forEach(el => el.remove());
-
-          // Create a new clean style tag containing the oklch-free combined CSS
-          const cleanStyle = clonedDoc.createElement('style');
-          cleanStyle.innerHTML = cleanedCombinedCss;
-          clonedDoc.head.appendChild(cleanStyle);
-
-          // Also scan all inline styles on all elements in clonedDoc and replace oklch
-          const allElements = clonedDoc.querySelectorAll('*');
-          allElements.forEach(el => {
-            const htmlEl = el as HTMLElement;
-            if (htmlEl.style) {
-              const styleAttr = htmlEl.getAttribute('style');
-              if (styleAttr && styleAttr.includes('oklch')) {
-                htmlEl.setAttribute('style', replaceOklchInCss(styleAttr));
-              }
-            }
-          });
-        }
-      }).then((canvas) => {
-        // Restore original getComputedStyle
-        window.getComputedStyle = originalGetComputedStyle;
-
-        const dateStr = new Date().toISOString().slice(0, 10);
-        const link = document.createElement("a");
-        link.download = `screenshot_${dateStr}.png`;
-        link.href = canvas.toDataURL("image/png");
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-
-        // Also copy page screenshot to clipboard as image!
-        copyCanvasToClipboard(canvas);
-      }).catch((err) => {
-        // Restore original getComputedStyle in case of error
-        window.getComputedStyle = originalGetComputedStyle;
-        console.error("Failed to generate page screenshot:", err);
-      });
-    });
   };
 
   const handleSwatchHover = (color: PaletteColor | null, index: number) => {
@@ -1565,17 +1394,17 @@ export default function App() {
   const scales = [4, 8, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96, 128, 160, 200, 256, 320, 384, 448, 512];
 
   const renderAbstractControls = (isVertical: boolean) => {
-    if (images.length === 0) return null;
+    if (!hasImages || isVertical === isMobile) return null;
     return (
       <div 
         className="relative flex items-center justify-center cursor-pointer group select-none z-50"
         onMouseEnter={() => setAbstractHovered(true)}
         onMouseLeave={() => setAbstractHovered(false)}
       >
-        <div 
+        <button type="button" aria-label="抽象化" aria-pressed={showAbstract}
           onClick={() => setShowAbstract(!showAbstract)}
           className={`${isVertical ? "w-10 h-10" : "w-8 h-8"} [perspective:1000px]`}
-          title=""
+          title="抽象化"
         >
           <div className={`relative w-full h-full transition-transform duration-500 [transform-style:preserve-3d] ${
             abstractHovered || showAbstract ? "[transform:rotateY(180deg)]" : ""
@@ -1595,7 +1424,7 @@ export default function App() {
               <Layers className={isVertical ? "w-5 h-5" : "w-4 h-4"} />
             </div>
           </div>
-        </div>
+        </button>
 
         <AnimatePresence>
           {abstractHovered && !showAbstract && (
@@ -1632,9 +1461,9 @@ export default function App() {
               animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
               exit={{ opacity: 0, x: isVertical ? -8 : 0, y: isVertical ? 0 : -8, scale: 0.92 }}
               transition={{ type: "spring", stiffness: 380, damping: 26 }}
-              className={`absolute ${isVertical ? "left-[52px] top-1/2 -translate-y-1/2" : "top-[40px] left-1/2 -translate-x-1/2"} whitespace-nowrap z-50`}
+              className={`absolute ${isVertical ? "left-full ml-2 top-0" : "top-full mt-2 left-0"} whitespace-nowrap z-50`}
             >
-              <div className={`flex flex-row items-center gap-2.5 p-2 rounded-none shadow-xl border relative ${
+              <div className={`gleaner-abstract-options flex flex-wrap items-center gap-2 p-2 rounded-none shadow-xl border relative ${
                 darkMode ? "bg-[#1C1C1E] border-neutral-800 text-neutral-200" : "bg-white border-neutral-200 text-neutral-800"
               }`}>
                 {/* Visual anchor arrow */}
@@ -1679,7 +1508,7 @@ export default function App() {
                   <div className={`flex items-center border rounded-none p-0.5 ${
                     darkMode ? "bg-[#1E1E1E] border-neutral-800/60 text-neutral-300" : "bg-neutral-50 border-neutral-200 text-neutral-700"
                   }`}>
-                    <select
+                    <select aria-label="抽象化密度"
                       value={abstractDensity}
                       onChange={(e) => { e.stopPropagation(); setAbstractDensity(Number(e.target.value)); }}
                       className="text-[10px] bg-transparent border-none font-bold cursor-pointer outline-none px-1.5 py-0.5"
@@ -1704,6 +1533,11 @@ export default function App() {
     );
   };
 
+  const renderActions = (vertical: boolean) => <ToolbarActions vertical={vertical} hasImages={hasImages}
+    darkMode={darkMode} copiedAll={copiedAll} onUpload={() => fileInputRef.current?.click()} onCopy={copyAllColors}
+    onDownload={() => void exportView(false)} onScreenshot={() => void exportView(true)}
+    onShare={() => setQrDialog("share")} onClear={clearAll} />;
+
   const workspace = (
     <div
       onDragOver={handleDragOver}
@@ -1715,14 +1549,14 @@ export default function App() {
       id="spectrum-app"
     >
       {/* 1. RESTORED PREMIUM ROUNDED BUTTON SIDEBAR (Left on desktop, hidden on mobile) */}
-      <aside className={`${!isMobile ? "flex" : "hidden"} w-24 border-r flex-col items-center py-12 justify-between h-full select-none transition-colors duration-200 ${
+      <aside className={`${!isMobile ? "flex" : "hidden"} gleaner-rail relative z-50 w-24 shrink-0 border-r flex-col items-center py-12 justify-between h-full select-none transition-colors duration-200 ${
         darkMode ? "bg-[#121212] border-neutral-800/60" : "bg-white border-neutral-200/50"
       }`}>
         <div className="flex flex-col items-center gap-1.5">
           {renderAbstractControls(true)}
           {/* Interactive Logo Card with 3D perspective, Flippable design, and expandable support label */}
-          <div 
-            onClick={() => setShowDonateModal(true)}
+          <button type="button" aria-label="Buy Me a Coffee"
+            onClick={() => setQrDialog("coffee")}
             onMouseEnter={() => { setLogoHovered(true); setShowLikeTag(true); }}
             onMouseLeave={() => { setLogoHovered(false); setShowLikeTag(false); }}
             className="relative flex items-center justify-center cursor-pointer group select-none"
@@ -1769,116 +1603,10 @@ export default function App() {
                 </motion.div>
               )}
             </AnimatePresence>
-          </div>
-        </div>
-
-        {/* Circular Action Buttons List */}
-        <div className="flex flex-col items-center gap-5">
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            className={`w-10 h-10 rounded-full border flex items-center justify-center transition-all cursor-pointer shadow-sm ${
-              darkMode 
-                ? "bg-[#1C1C1E] border-neutral-800 text-neutral-300 hover:bg-white hover:text-neutral-950" 
-                : "bg-white border-neutral-200 text-neutral-600 hover:bg-neutral-950 hover:text-white"
-            }`}
-            title="Upload Image"
-          >
-            <Plus className="w-4.5 h-4.5" />
           </button>
-
-          {images.length > 0 && (
-            <>
-              <button
-                onClick={copyAllColors}
-                className={`w-10 h-10 rounded-full border flex items-center justify-center transition-all cursor-pointer shadow-sm ${
-                  darkMode 
-                    ? "bg-[#1C1C1E] border-neutral-800 text-neutral-300 hover:bg-white hover:text-neutral-950" 
-                    : "bg-white border-neutral-200 text-neutral-600 hover:bg-neutral-950 hover:text-white"
-                }`}
-                title="Copy All Hexes"
-              >
-                {copiedAll ? <Check className="w-4.5 h-4.5 text-emerald-500" /> : <Copy className="w-4.5 h-4.5" />}
-              </button>
-
-              <div 
-                className="relative flex items-center justify-center w-10 h-10 z-40"
-                onMouseEnter={() => setDownloadHovered(true)}
-                onMouseLeave={() => setDownloadHovered(false)}
-              >
-                <button
-                  className={`w-10 h-10 rounded-full border flex items-center justify-center transition-all cursor-pointer shadow-sm z-30 ${
-                    darkMode 
-                      ? "bg-[#1C1C1E] border-neutral-800 text-neutral-300 hover:bg-white hover:text-neutral-950" 
-                      : "bg-white border-neutral-200 text-neutral-600 hover:bg-neutral-950 hover:text-white"
-                  }`}
-                  title="Download Options"
-                >
-                  <Download className="w-4.5 h-4.5" />
-                </button>
-
-                {/* Connected horizontal flyout with seamless hover padding bridge */}
-                <div
-                  style={{
-                    opacity: downloadHovered ? 1 : 0,
-                    transform: downloadHovered ? 'translateX(0)' : 'translateX(-8px)',
-                    pointerEvents: downloadHovered ? 'auto' : 'none',
-                  }}
-                  className="absolute left-full top-1/2 -translate-y-1/2 pl-3 flex items-center gap-2 transition-all duration-200 z-50"
-                >
-                  <div className={`flex items-center gap-2 p-1 rounded-full border shadow-md ${
-                    darkMode ? "bg-[#1C1C1E] border-neutral-800" : "bg-white border-neutral-200"
-                  }`}>
-                    {/* Option 1: Synthesized Card */}
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDownload();
-                        setDownloadHovered(false);
-                      }}
-                      className={`w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer ${
-                        darkMode 
-                          ? "bg-neutral-850 hover:bg-white hover:text-neutral-950 text-neutral-200" 
-                          : "bg-neutral-100 hover:bg-neutral-950 hover:text-white text-neutral-700"
-                      }`}
-                      title="Download Color Card"
-                    >
-                      <ImageIcon className="w-4.5 h-4.5" />
-                    </button>
-
-                    {/* Option 2: Page Screenshot */}
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handlePageScreenshot();
-                        setDownloadHovered(false);
-                      }}
-                      className={`w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer ${
-                        darkMode 
-                          ? "bg-neutral-850 hover:bg-white hover:text-neutral-950 text-neutral-200" 
-                          : "bg-neutral-100 hover:bg-neutral-950 hover:text-white text-neutral-700"
-                      }`}
-                      title="Download Screenshot"
-                    >
-                      <Camera className="w-4.5 h-4.5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                onClick={clearAll}
-                className={`w-10 h-10 rounded-full border flex items-center justify-center transition-all cursor-pointer shadow-sm ${
-                  darkMode 
-                    ? "bg-[#1C1C1E] border-neutral-800 text-neutral-400 hover:bg-red-600 hover:text-white hover:border-red-600" 
-                    : "bg-white border-neutral-200 text-neutral-400 hover:bg-red-600 hover:text-white hover:border-red-600"
-                }`}
-                title="Clear All Images"
-              >
-                <Trash2 className="w-4.5 h-4.5" />
-              </button>
-            </>
-          )}
         </div>
+
+        {renderActions(true)}
 
         {/* Day / Night switch button in bottom-left */}
         <button
@@ -1900,8 +1628,8 @@ export default function App() {
       }`}>
         <div className="flex items-center gap-3">
           {/* Mobile Interactive Logo */}
-          <div 
-            onClick={() => setShowDonateModal(true)}
+          <button type="button" aria-label="Buy Me a Coffee"
+            onClick={() => setQrDialog("coffee")}
             onMouseEnter={() => setLogoHovered(true)}
             onMouseLeave={() => setLogoHovered(false)}
             className="relative flex items-center justify-center cursor-pointer group select-none"
@@ -1922,121 +1650,24 @@ export default function App() {
                 </div>
               </div>
             </div>
-          </div>
+          </button>
           {renderAbstractControls(false)}
         </div>
 
         <div className="flex items-center gap-2">
           {/* Day / Night switch on mobile */}
-          <button
+          <button title={darkMode ? "切换到浅色" : "切换到深色"}
             onClick={() => setDarkMode(!darkMode)}
             className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
               darkMode 
-                ? "bg-[#1C1C1E] border-neutral-800 text-neutral-300 hover:bg-white" 
+                ? "bg-[#1C1C1E] border-neutral-800 text-neutral-300 hover:bg-white hover:text-neutral-950"
                 : "bg-white border-neutral-200 text-neutral-600 hover:bg-neutral-950 hover:text-white"
             }`}
           >
             {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
 
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
-              darkMode 
-                ? "bg-[#1C1C1E] border-neutral-800 text-neutral-300" 
-                : "bg-white border-neutral-200 text-neutral-600"
-            }`}
-          >
-            <Plus className="w-4 h-4" />
-          </button>
-          {images.length > 0 && (
-            <>
-              <button
-                onClick={copyAllColors}
-                className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
-                  darkMode 
-                    ? "bg-[#1C1C1E] border-neutral-800 text-neutral-300" 
-                    : "bg-white border-neutral-200 text-neutral-600"
-                }`}
-              >
-                {copiedAll ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
-              </button>
-              <div 
-                className="relative flex items-center justify-center w-8 h-8 z-50"
-                onMouseEnter={() => setDownloadHoveredMobile(true)}
-                onMouseLeave={() => setDownloadHoveredMobile(false)}
-                onClick={() => setDownloadHoveredMobile(!downloadHoveredMobile)}
-              >
-                <button
-                  className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors z-20 ${
-                    darkMode 
-                      ? "bg-[#1C1C1E] border-neutral-800 text-neutral-300" 
-                      : "bg-white border-neutral-200 text-neutral-600"
-                  }`}
-                >
-                  <Download className="w-4 h-4" />
-                </button>
-
-                {/* Connected dropdown downwards */}
-                <div
-                  style={{
-                    opacity: downloadHoveredMobile ? 1 : 0,
-                    transform: downloadHoveredMobile ? 'translateY(0)' : 'translateY(-4px)',
-                    pointerEvents: downloadHoveredMobile ? 'auto' : 'none',
-                  }}
-                  className="absolute right-0 top-full pt-2 flex flex-col items-center gap-1.5 transition-all duration-200 z-50"
-                >
-                  <div className={`flex flex-col gap-1.5 p-1 rounded-full border shadow-lg ${
-                    darkMode ? "bg-[#1C1C1E] border-neutral-800" : "bg-white border-neutral-200"
-                  }`}>
-                    {/* Option 1: Synthesized Card */}
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDownload();
-                        setDownloadHoveredMobile(false);
-                      }}
-                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${
-                        darkMode 
-                          ? "bg-neutral-800 hover:bg-white hover:text-neutral-950 text-neutral-200" 
-                          : "bg-neutral-100 hover:bg-neutral-950 hover:text-white text-neutral-700"
-                      }`}
-                      title="Download Color Card"
-                    >
-                      <ImageIcon className="w-4 h-4" />
-                    </button>
-
-                    {/* Option 2: Page Screenshot */}
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handlePageScreenshot();
-                        setDownloadHoveredMobile(false);
-                      }}
-                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${
-                        darkMode 
-                          ? "bg-neutral-800 hover:bg-white hover:text-neutral-950 text-neutral-200" 
-                          : "bg-neutral-100 hover:bg-neutral-950 hover:text-white text-neutral-700"
-                      }`}
-                      title="Download Screenshot"
-                    >
-                      <Camera className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <button
-                onClick={clearAll}
-                className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
-                  darkMode 
-                    ? "bg-[#1C1C1E] border-neutral-800 text-neutral-400" 
-                    : "bg-white border-neutral-200 text-neutral-400"
-                }`}
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </>
-          )}
+          {renderActions(false)}
         </div>
       </header>
 
@@ -2053,14 +1684,14 @@ export default function App() {
       {/* MAIN VIEWPORT BODY (Side-by-side on desktop & mobile landscape, stacked on mobile portrait) */}
       <div className={`flex-1 min-h-0 w-full flex ${(!isMobile || isLandscape) ? "flex-row" : "flex-col"} overflow-hidden`}>
         {/* 2. CORE WORKSPACE AND ALBUM ROW CONTAINER */}
-        <div className={`flex flex-col overflow-hidden transition-colors duration-200 ${
+        <div className={`relative flex min-w-0 flex-col overflow-hidden transition-colors duration-200 ${
           (!isMobile || isLandscape) ? "flex-1 min-h-0 h-full border-r" : "flex-1 min-h-0 w-full border-b"
         } ${
           darkMode ? "bg-[#090909]/40 border-neutral-800/60" : "bg-[#FAF9F5]/40 border-neutral-200/50"
         }`}>
         
          {/* TOP VIEWPORT: ACTIVE IMAGE */}
-        <div className={`flex-grow w-full h-full flex flex-col items-center justify-center p-0 relative overflow-hidden ${mobileAlbum && !albumCollapsed ? 'hidden' : 'flex'}`}>
+        <div className="min-h-0 flex-1 w-full flex flex-col items-center justify-center relative overflow-hidden">
           {/* Extreme Colors Floating Left Panel */}
           {images.length > 0 && extremeColors.darkest && extremeColors.lightest && (() => {
             const darkestHex = extremeColors.darkest.hex;
@@ -2313,6 +1944,7 @@ export default function App() {
                   ) : (
                     <div className="w-full h-full p-2 flex items-center justify-center">
                       <svg 
+                        ref={abstractSvgRef} data-export-vector="abstract"
                         viewBox={`0 0 ${abstractGridCols} ${abstractGridRows}`} 
                         className="max-w-full max-h-full object-contain select-none cursor-crosshair"
                         onMouseMove={(e) => {
@@ -2512,45 +2144,17 @@ export default function App() {
 
         {/* BOTTOM PORTION: COLLAPSIBLE IMAGE ALBUM */}
         {images.length > 0 && (
-          <div className={`relative flex flex-col z-40 ${mobileAlbum && !albumCollapsed ? 'flex-1 min-h-0' : 'flex-shrink-0 max-h-[40%]'}`}>
-            {/* Elegant toggle handle tab (strictly inside, no text) */}
-            {!albumCollapsed && (
-              <div className={mobileAlbum ? "absolute top-1.5 left-1/2 -translate-x-1/2 z-30" : "absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30"}>
-                <button
-                  onClick={() => setAlbumCollapsed(true)}
-                  className={`p-1 rounded-full border shadow-xs transition-all cursor-pointer select-none ${
-                    darkMode 
-                      ? "bg-[#1C1C1E] border-neutral-800 text-neutral-400 hover:text-white" 
-                      : "bg-white border-neutral-200 text-neutral-500 hover:text-neutral-950"
-                  }`}
-                  aria-expanded={true} aria-controls="image-album" title="收起相册"
-                >
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-
-            {albumCollapsed && (
-              <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 z-30">
-                <button
-                  onClick={() => setAlbumCollapsed(false)}
-                  className={`p-1 rounded-full border shadow-xs transition-all cursor-pointer select-none ${
-                    darkMode 
-                      ? "bg-[#1C1C1E] border-neutral-800 text-neutral-400 hover:text-white" 
-                      : "bg-white border-neutral-200 text-neutral-500 hover:text-neutral-950"
-                  }`}
-                  aria-expanded={false} aria-controls="image-album" title="展开相册"
-                >
-                  <ChevronUp className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-
-            <div id="image-album" hidden={albumCollapsed} className={`min-h-0 border-t select-none ${albumCollapsed ? "hidden" : mobileAlbum
-              ? "flex-1 grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 gap-2 p-4 content-start overflow-y-auto"
-              : "flex flex-wrap content-start gap-3 px-4 py-3 overflow-y-auto"} ${
-              darkMode ? "bg-[#1A1917] border-neutral-800/60" : "bg-white border-neutral-200/50"
-            }`}>
+          <div className="gleaner-album" data-mobile={mobileAlbum} data-dark={darkMode} data-open={!albumCollapsed}
+            style={{ "--album-height": albumHeight + "px" } as React.CSSProperties}>
+            <button type="button" className="gleaner-album-tab" aria-expanded={!albumCollapsed}
+              aria-controls="image-album" title={albumCollapsed ? "展开相册" : "收起相册"}
+              onClick={() => setAlbumCollapsed(value => !value)}>
+              {albumCollapsed ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            </button>
+            <div id="image-album" className="gleaner-album-scroll" inert={albumCollapsed} aria-hidden={albumCollapsed}>
+              <div ref={albumContents} className={mobileAlbum
+                ? "grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 gap-2 p-4 content-start"
+                : "flex flex-wrap content-start gap-3 px-4 py-3"}>
               {images.map((image, idx) => {
                 const isActive = idx === activeIndex;
                 return (
@@ -2565,7 +2169,7 @@ export default function App() {
                       setPinnedIndex(null);
                       if (mobileAlbum) setAlbumCollapsed(true);
                     }}
-                    className={`relative ${mobileAlbum && !albumCollapsed ? 'aspect-square w-full h-auto' : 'h-16 w-16'} flex-shrink-0 cursor-pointer transition-all border group ${
+                    className={`relative ${mobileAlbum ? 'aspect-square w-full h-auto' : 'h-16 w-16'} flex-shrink-0 cursor-pointer transition-all border group ${
                       isActive 
                         ? (darkMode ? "border-white ring-2 ring-white" : "border-neutral-950 ring-2 ring-neutral-950") 
                         : (darkMode ? "border-neutral-800 hover:border-neutral-600 bg-neutral-900" : "border-neutral-200 hover:border-neutral-400 bg-neutral-50")
@@ -2595,13 +2199,14 @@ export default function App() {
 
               <div
                 onClick={() => fileInputRef.current?.click()}
-                className={`${mobileAlbum && !albumCollapsed ? 'aspect-square w-full h-auto' : 'h-16 w-16'} flex-shrink-0 border border-dashed flex items-center justify-center cursor-pointer transition-colors ${
+                className={`${mobileAlbum ? 'aspect-square w-full h-auto' : 'h-16 w-16'} flex-shrink-0 border border-dashed flex items-center justify-center cursor-pointer transition-colors ${
                   darkMode 
                     ? "border-neutral-800 hover:border-neutral-600 bg-neutral-900/30 text-neutral-500" 
                     : "border-neutral-300 hover:border-neutral-800 bg-neutral-50 text-neutral-400"
                 }`}
               >
                 <Plus className="w-5 h-5" />
+              </div>
               </div>
             </div>
           </div>
@@ -2964,28 +2569,7 @@ export default function App() {
                 const W = gridDimensions.width;
                 const H = gridDimensions.height;
 
-                // Find a cols count such that the individual cell aspect ratio (cell width / cell height)
-                // is as close to a comfortable landscape ratio (e.g., 1.15) as possible.
-                let bestCols = 1;
-                let bestRows = total;
-                let minDiff = Infinity;
-                const targetCellRatio = 1.15;
-
-                for (let c = 1; c <= total; c++) {
-                  const r = Math.ceil(total / c);
-                  const cellW = W / c;
-                  const cellH = H / r;
-                  const cellRatio = cellW / cellH;
-                  const diff = Math.abs(cellRatio - targetCellRatio);
-                  if (diff < minDiff) {
-                    minDiff = diff;
-                    bestCols = c;
-                    bestRows = r;
-                  }
-                }
-
-                const cols = bestCols;
-                const rows = bestRows;
+                const { cols, rows } = getViewGridDimensions(total, W, H);
 
                 return (
                   <div 
@@ -3071,7 +2655,7 @@ export default function App() {
                         animation: doll-outline-draw 0.6s ease-out forwards;
                       }
                     `}} />
-                    <svg
+                    <svg data-export-vector="dolls"
                       viewBox={`0 0 ${viewWidth} ${viewHeight}`}
                       className="w-full h-full block animate-fade-in"
                       preserveAspectRatio="xMidYMid meet"
@@ -3445,47 +3029,8 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Donate Modal / 打赏二维码弹窗 */}
-      <AnimatePresence>
-        {showDonateModal && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-            {/* Backdrop */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setShowDonateModal(false)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-xs"
-            />
-
-            {/* Modal Window Wrapper */}
-            <div className="relative z-10 flex flex-col items-end">
-              {/* Close Button */}
-              <button
-                onClick={() => setShowDonateModal(false)}
-                className="mb-3 w-10 h-10 flex items-center justify-center rounded-full bg-black/50 hover:bg-black/70 border border-white/10 text-white/90 hover:text-white transition-all duration-200 cursor-pointer backdrop-blur-md"
-                title="Close"
-              >
-                <X className="w-5 h-5" />
-              </button>
-
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95, y: 15 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95, y: 15 }}
-                transition={{ type: "spring", duration: 0.4 }}
-                className="relative w-[85vw] max-w-[420px] aspect-square rounded-none shadow-2xl overflow-hidden z-10"
-              >
-                {/* The entire contents is ONLY the pure image art */}
-                <div className="w-full h-full bg-black flex items-center justify-center relative">
-                  {/* 用户的真实打赏图片 */}
-                  <img src={myQrCode} alt="Buy Me A Coffee QR Code" className="w-full h-full object-contain relative z-10" />
-                </div>
-              </motion.div>
-            </div>
-          </div>
-        )}
-      </AnimatePresence>
+      {exportNotice && <div role="status" data-export-exclude className="gleaner-export-notice">{exportNotice}</div>}
+      {qrDialog && <QRDialog kind={qrDialog} onClose={() => setQrDialog(null)} />}
 
     </div>
   );

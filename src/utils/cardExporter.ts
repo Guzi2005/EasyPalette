@@ -1,5 +1,6 @@
+import { downloadPng } from "./downloadPng";
 import { PaletteColor, UploadedImage } from "../types";
-import { sampleImagePixels, extractPalette } from "./colorExtractor";
+import { loadImage } from "./colorExtractor";
 import { computeRayPartition } from "./rayPartition";
 
 // Hand-holding embroidery dolls pixel matrices (12x16 grid)
@@ -59,69 +60,6 @@ export function drawRoundedRect(
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
 }
-
-interface PositionedImage {
-  img: HTMLImageElement;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-const computeEagleLayout = (
-  loadedImages: HTMLImageElement[],
-  containerWidth: number,
-  gap: number,
-  targetRowHeight: number
-): { positions: PositionedImage[]; totalHeight: number } => {
-  const positions: PositionedImage[] = [];
-  let currentRow: HTMLImageElement[] = [];
-  let currentRowAspectSum = 0;
-  let currentY = 0;
-
-  for (let i = 0; i < loadedImages.length; i++) {
-    const img = loadedImages[i];
-    const aspect = img.width / img.height;
-    currentRow.push(img);
-    currentRowAspectSum += aspect;
-
-    // Calculate what the row width would be if we scaled them all to targetRowHeight
-    const rowWidthWithTargetHeight = currentRowAspectSum * targetRowHeight + (currentRow.length - 1) * gap;
-
-    // If we exceed containerWidth or it's the last image
-    if (rowWidthWithTargetHeight >= containerWidth || i === loadedImages.length - 1) {
-      const isLastImage = i === loadedImages.length - 1;
-      const shouldStretch = !isLastImage || (rowWidthWithTargetHeight >= containerWidth * 0.8);
-
-      let rowHeight = targetRowHeight;
-      if (shouldStretch) {
-        rowHeight = (containerWidth - (currentRow.length - 1) * gap) / currentRowAspectSum;
-      }
-
-      let currentX = 0;
-      for (const rowImg of currentRow) {
-        const rAspect = rowImg.width / rowImg.height;
-        const w = rowHeight * rAspect;
-        const h = rowHeight;
-        positions.push({
-          img: rowImg,
-          x: currentX,
-          y: currentY,
-          w,
-          h
-        });
-        currentX += w + gap;
-      }
-
-      currentY += rowHeight + gap;
-      currentRow = [];
-      currentRowAspectSum = 0;
-    }
-  }
-
-  const totalHeight = currentY > 0 ? currentY - gap : 0;
-  return { positions, totalHeight };
-};
 
 export const getGridDimensions = (total: number) => {
   const targetRatio = 1.4; // Ideal columns/rows ratio
@@ -306,374 +244,177 @@ export function getAdaptiveSwatchHeight(mode: string, K: number, rightW: number)
   return 160;
 }
 
-export function downloadPaletteCard(
-  colors: PaletteColor[],
-  images: UploadedImage[],
-  activeIndex: number,
-  darkMode: boolean = false,
-  viewMode: "slice" | "grid" | "dolls" | "pie" = "slice",
-  largeReferencePalette: PaletteColor[] = []
-): Promise<HTMLCanvasElement | null> {
-  if (colors.length === 0) return Promise.resolve(null);
+type ViewMode = "slice" | "grid" | "dolls" | "pie";
 
-  const K = colors.length;
-  const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return Promise.resolve(null);
+interface CardOptions {
+  copyToClipboard?: boolean;
+  rayFocalRatio?: { x: number; y: number };
+  abstractSvg?: string;
+  pinnedColor?: string;
+  mobilePortrait?: boolean;
+  viewport?: { width: number; height: number };
+}
 
-  return new Promise<HTMLCanvasElement | null>((resolve) => {
+const viewNames: Record<ViewMode, string> = {
+  slice: "条带", grid: "网格", dolls: "绣偶", pie: "射线"
+};
 
-  const loadAllImages = async (imgList: UploadedImage[]): Promise<HTMLImageElement[]> => {
-    const promises = imgList.map((imgData) => {
-      return new Promise<HTMLImageElement>((resolve, reject) => {
-        const img = new Image();
-        if (!imgData.url.startsWith("data:") && !imgData.url.startsWith("blob:")) {
-          img.crossOrigin = "Anonymous";
-        }
-        img.onload = () => resolve(img);
-        img.onerror = () => reject(new Error("Failed"));
-        img.src = imgData.url;
-      });
+// The live grid chooses the column count closest to a 1.15 cell aspect ratio.
+export function getViewGridDimensions(total: number, width: number, height: number) {
+  let cols = 1;
+  let bestDifference = Infinity;
+  for (let count = 1; count <= total; count++) {
+    const rows = Math.ceil(total / count);
+    const difference = Math.abs(width / count / (height / rows) - 1.15);
+    if (difference < bestDifference) {
+      cols = count;
+      bestDifference = difference;
+    }
+  }
+  return { cols, rows: Math.ceil(total / cols) };
+}
+
+function drawSwatches(ctx: CanvasRenderingContext2D, colors: PaletteColor[], mode: ViewMode,
+  width: number, height: number, options: CardOptions) {
+  const size = options.viewport;
+  const viewport = size && size.width > 0 && size.height > 0 ? size : { width, height };
+  if (mode === "pie") {
+    const focus = options.rayFocalRatio ?? { x: 0.5, y: 0.5 };
+    const sectors = computeRayPartition(colors, viewport.width, viewport.height, focus.x, focus.y);
+    const scaleX = width / viewport.width, scaleY = height / viewport.height;
+    for (const sector of sectors) {
+      ctx.beginPath();
+      for (const [i, [x, y]] of sector.points.entries()) {
+        if (i === 0) ctx.moveTo(x * scaleX, y * scaleY);
+        else ctx.lineTo(x * scaleX, y * scaleY);
+      }
+      ctx.closePath();
+      ctx.fillStyle = sector.color.hex;
+      ctx.fill();
+    }
+    ctx.font = "bold 11px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const sector of sectors) {
+      if (sector.proportion <= 0.045) continue;
+      const rgb = Number.parseInt(sector.color.hex.slice(1), 16);
+      const light = (rgb >> 16) * 0.299 + ((rgb >> 8) & 255) * 0.587 + (rgb & 255) * 0.114 > 140;
+      ctx.fillStyle = light ? "#181818" : "#ffffff";
+      ctx.fillText(sector.color.hex, sector.midPoint[0] * scaleX, sector.midPoint[1] * scaleY);
+    }
+    return;
+  }
+  if (mode === "dolls") {
+    const { rows, cols } = getMobileDollsDimensions(colors.length, !!options.mobilePortrait, viewport.width, viewport.height);
+    const rowGap = options.mobilePortrait ? 2.5 : 3.5;
+    const tileWidth = cols * 12, tileHeight = rows * (16 + rowGap) - rowGap;
+    const scale = Math.min(width / (tileWidth + 4), height / (tileHeight + 4));
+    ctx.translate((width - tileWidth * scale) / 2, (height - tileHeight * scale) / 2);
+    ctx.scale(scale, scale);
+    colors.forEach((color, i) => {
+      const col = i % cols, row = Math.floor(i / cols);
+      const matrix = col % 2 ? GIRL_MATRIX : BOY_MATRIX;
+      ctx.fillStyle = color.hex;
+      matrix.forEach((pixels, y) => pixels.forEach((pixel, x) => {
+        if (pixel) ctx.fillRect(col * 12 + x, row * (16 + rowGap) + (row % 2 ? 15 - y : y), 1.05, 1.05);
+      }));
     });
-    try {
-      return await Promise.all(promises);
-    } catch (e) {
-      // Fallback individually
-      const results: HTMLImageElement[] = [];
-      for (const imgData of imgList) {
-        try {
-          const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-            const img = new Image();
-            if (!imgData.url.startsWith("data:") && !imgData.url.startsWith("blob:")) {
-              img.crossOrigin = "Anonymous";
-            }
-            img.onload = () => resolve(img);
-            img.onerror = () => reject(new Error("Failed"));
-            img.src = imgData.url;
-          });
-          results.push(img);
-        } catch (err) {
-          console.error("Failed to load image in exporter fallback:", imgData.url);
-        }
-      }
-      return results;
-    }
-  };
-
-  const drawAndDownload = (loadedImages: HTMLImageElement[]) => {
-    const hasImages = loadedImages.length > 0;
-    const rightW = hasImages ? 380 : 460; // Make it wider and more elegant if no images are present
-
-    // Compact margins to eliminate severe blank spaces ("留白严重")
-    const P_left = hasImages ? 64 : 40;
-    const P_right = hasImages ? 64 : 40;
-    const P_top = 40;
-    const P_bottom = 40;
-    const Gap = hasImages ? 56 : 0;
-
-    let positions: PositionedImage[] = [];
-    let H_collage = 0;
-    let W_collage_actual = 0;
-
-    if (hasImages) {
-      if (loadedImages.length === 1) {
-        // Dynamic content-adaptive dimension matching for single image!
-        const img = loadedImages[0];
-        const aspect = img.width / img.height;
-        
-        let h = 500; // Standard premium height for exported cards
-        let w = h * aspect;
-
-        // Cap width to look beautiful and not overflow or stretch ridiculously
-        if (w < 320) {
-          w = 320;
-          h = w / aspect;
-        } else if (w > 600) {
-          w = 600;
-          h = w / aspect;
-        }
-
-        H_collage = h;
-        W_collage_actual = w;
-        positions = [{ img, x: 0, y: 0, w, h }];
-      } else {
-        // Multi-image collage with a generous horizontal gap so dots don't overlap
-        const collageW = 540;
-        let targetRowHeight = 240;
-        if (loadedImages.length >= 5) {
-          targetRowHeight = 180;
-        }
-
-        const layout = computeEagleLayout(loadedImages, collageW, 72, targetRowHeight);
-        positions = layout.positions;
-        H_collage = layout.totalHeight;
-        W_collage_actual = collageW;
-      }
-    }
-
-    // Swatch height matches collage height exactly, or a standard 500px if no images exist
-    const swatchH_view = hasImages ? H_collage : 500;
-    const H_right = swatchH_view;
-
-    // 4. Calculate final canvas overall dimensions adapting precisely
-    const width = hasImages ? (P_left + W_collage_actual + Gap + rightW + P_right) : (P_left + rightW + P_right);
-    const height = hasImages ? (H_collage + P_top + P_bottom) : (H_right + P_top + P_bottom);
-
-    canvas.width = width;
-    canvas.height = height;
-
-    // Background color
-    ctx.fillStyle = darkMode ? "#090909" : "#FAF9F5";
-    ctx.fillRect(0, 0, width, height);
-
-    // 5. Centered Vertical starts
-    const collageYStart = P_top + (height - P_top - P_bottom - H_collage) / 2;
-    const rightYStart = P_top + (height - P_top - P_bottom - H_right) / 2;
-    const rightX = hasImages ? (P_left + W_collage_actual + Gap) : P_left;
-
-    // Draw Images on left with Eagle logic and their individual surround color dots
-    if (hasImages) {
-      positions.forEach(pos => {
-        const imgX = P_left + pos.x;
-        const imgY = collageYStart + pos.y;
-        const imgW = pos.w;
-        const imgH = pos.h;
-
-        // Render the image
-        ctx.drawImage(pos.img, imgX, imgY, imgW, imgH);
-
-        // EXTRA HIGH FIDELITY SURROUND COLOR DOTS FOR EACH IMAGE!
-        // Extract 24 colors strictly representing this specific image, fully independent of global palette scale!
-        const imgSamples = sampleImagePixels(pos.img, 0, "img");
-        const imgPalette = extractPalette(imgSamples, 24);
-
-        if (imgPalette.length > 0) {
-          // Sort imgPalette by luminance to form a beautiful gradient spectrum
-          const sortedPalette = [...imgPalette].sort((a, b) => {
-            const lumaA = 0.299 * a.rgb.r + 0.587 * a.rgb.g + 0.114 * a.rgb.b;
-            const lumaB = 0.299 * b.rgb.r + 0.587 * b.rgb.g + 0.114 * b.rgb.b;
-            return lumaA - lumaB; // Lightest to darkest
-          });
-
-          const dotRadius = 14; // Beautiful larger dot size
-
-          // We will sample 6 colors for the left, and 12 colors for the right
-          const leftColors: PaletteColor[] = [];
-          const rightColors: PaletteColor[] = [];
-          
-          // Distribute colors nicely: pick 12 for the right, and 6 for the left.
-          // If we have fewer than 18 colors, we'll just loop over the ones we have to reach the desired counts.
-          let colorIdx = 0;
-          while (rightColors.length < 12) {
-            rightColors.push(sortedPalette[colorIdx % sortedPalette.length]);
-            colorIdx++;
-          }
-          while (leftColors.length < 6) {
-            leftColors.push(sortedPalette[colorIdx % sortedPalette.length]);
-            colorIdx++;
-          }
-
-          // Sort them again just in case we looped and broke the luminance gradient
-          leftColors.sort((a, b) => {
-            const lA = 0.299 * a.rgb.r + 0.587 * a.rgb.g + 0.114 * a.rgb.b;
-            const lB = 0.299 * b.rgb.r + 0.587 * b.rgb.g + 0.114 * b.rgb.b;
-            return lA - lB;
-          });
-          rightColors.sort((a, b) => {
-            const lA = 0.299 * a.rgb.r + 0.587 * a.rgb.g + 0.114 * a.rgb.b;
-            const lB = 0.299 * b.rgb.r + 0.587 * b.rgb.g + 0.114 * b.rgb.b;
-            return lA - lB;
-          });
-
-          // Render left dots: single vertical column, vertically centered
-          if (leftColors.length > 0) {
-            const leftXDot = imgX - 28;
-            const leftDotSpacing = 38; 
-            const totalLeftHeight = (leftColors.length - 1) * leftDotSpacing;
-            const leftYStartDot = imgY + (imgH - totalLeftHeight) / 2;
-
-            leftColors.forEach((col, idx) => {
-              const dotY = leftYStartDot + idx * leftDotSpacing;
-              ctx.beginPath();
-              ctx.arc(leftXDot, dotY, dotRadius, 0, 2 * Math.PI);
-              ctx.fillStyle = col.hex;
-              ctx.shadowColor = "rgba(0, 0, 0, 0.15)";
-              ctx.shadowBlur = 8;
-              ctx.shadowOffsetY = 3;
-              ctx.fill();
-              ctx.shadowColor = "transparent";
-              ctx.shadowBlur = 0;
-              ctx.shadowOffsetY = 0;
-
-              const lumaDot = 0.299 * col.rgb.r + 0.587 * col.rgb.g + 0.114 * col.rgb.b;
-              if (lumaDot > 225) {
-                ctx.strokeStyle = darkMode ? "rgba(255, 255, 255, 0.15)" : "rgba(0, 0, 0, 0.08)";
-                ctx.lineWidth = 1;
-                ctx.stroke();
-              }
-            });
-          }
-
-          // Render right dots: completely distributed from top edge to bottom edge
-          if (rightColors.length > 0) {
-            const rightXDot = imgX + imgW + 28;
-            const rightYStartDot = imgY + dotRadius;
-            const rightYEndDot = imgY + imgH - dotRadius;
-            const rightDotSpacing = (rightYEndDot - rightYStartDot) / Math.max(1, rightColors.length - 1);
-
-            rightColors.forEach((col, idx) => {
-              const dotY = rightYStartDot + idx * rightDotSpacing;
-              ctx.beginPath();
-              ctx.arc(rightXDot, dotY, dotRadius, 0, 2 * Math.PI);
-              ctx.fillStyle = col.hex;
-              ctx.shadowColor = "rgba(0, 0, 0, 0.15)";
-              ctx.shadowBlur = 8;
-              ctx.shadowOffsetY = 3;
-              ctx.fill();
-              ctx.shadowColor = "transparent";
-              ctx.shadowBlur = 0;
-              ctx.shadowOffsetY = 0;
-
-              const lumaDot = 0.299 * col.rgb.r + 0.587 * col.rgb.g + 0.114 * col.rgb.b;
-              if (lumaDot > 225) {
-                ctx.strokeStyle = darkMode ? "rgba(255, 255, 255, 0.15)" : "rgba(0, 0, 0, 0.08)";
-                ctx.lineWidth = 1;
-                ctx.stroke();
-              }
-            });
-          }
-        }
-      });
-    }
-
-    // 6. Render right panel content (now perfectly unified and textless!)
-    const swatchY = rightYStart;
-
-    // 7. Render Swatch Section (Height: swatchH_view)
-    if (viewMode === "slice") {
-      // Draw horizontal color bands (横条) as requested by the user, looks much cleaner!
-      const stripeH = swatchH_view / K;
-      for (let i = 0; i < K; i++) {
-        const col = colors[i];
-        ctx.fillStyle = col.hex;
-        ctx.fillRect(rightX, swatchY + i * stripeH, rightW, stripeH + 0.5);
-      }
-      // No outlines or border stroke lines inside or around the swatches as requested!
-
-    } else if (viewMode === "grid") {
-      // Gapless grid with no dark borders, matching the live app UI perfectly!
-      // To make the grid of K colors (especially 12 colors) extremely grand and elegant ("大气"),
-      // we don't stretch the cells into awkward tall shapes. Instead, we use a premium 1.25 aspect ratio
-      // for the color cells, and center the entire grid block vertically.
-      const { cols, rows } = getGridDimensions(K);
-      const blockW = rightW / cols;
-      let blockH = blockW / 1.25; // 1.25 ratio: beautiful landscape blocks
-      
-      // If the total height exceeds swatchH_view, scale down the cell height to fit
-      if (rows * blockH > swatchH_view) {
-        blockH = swatchH_view / rows;
-      }
-      
-      const gridH = rows * blockH;
-      const yOffset = (swatchH_view - gridH) / 2; // Perfectly centered vertically!
-      const startGridY = swatchY + yOffset;
-
-      for (let i = 0; i < K; i++) {
-        const col = colors[i];
-        const rIdx = Math.floor(i / cols);
-        const cIdx = i % cols;
-        const bx = rightX + cIdx * blockW;
-        const by = startGridY + rIdx * blockH;
-
-        ctx.fillStyle = col.hex;
-        ctx.fillRect(bx, by, blockW + 0.5, blockH + 0.5);
-      }
-      // No outlines or border stroke lines inside or around the swatches as requested!
-
-    } else if (viewMode === "dolls") {
-      const { rows, cols } = getDollsDimensions(K, rightW, swatchH_view);
-      const totalDollWidth = cols * 12;
-      const totalDollHeight = rows * 16 + (rows - 1) * 4;
-
-      const scale = Math.min((rightW - 16) / totalDollWidth, (swatchH_view - 16) / totalDollHeight);
-      const startX = rightX + (rightW - totalDollWidth * scale) / 2;
-      const startY = swatchY + (swatchH_view - totalDollHeight * scale) / 2;
-
-      for (let i = 0; i < K; i++) {
-        const color = colors[i];
-        const rIdx = Math.floor(i / cols);
-        const cIdx = i % cols;
-        const isBoy = cIdx % 2 === 0;
-        const isUpsideDown = rIdx % 2 === 1;
-        const matrix = isBoy ? BOY_MATRIX : GIRL_MATRIX;
-
-        const dollX = startX + cIdx * 12 * scale;
-        const dollY = startY + rIdx * (16 + 4) * scale;
-
-        ctx.fillStyle = color.hex;
-        for (let y = 0; y < 16; y++) {
-          const renderY = isUpsideDown ? (15 - y) : y;
-          for (let x = 0; x < 12; x++) {
-            if (matrix[y][x] === 1) {
-              const px = Math.round(dollX + x * scale);
-              const py = Math.round(dollY + renderY * scale);
-              const pw = Math.ceil((x + 1) * scale) - Math.floor(x * scale);
-              const ph = Math.ceil((y + 1) * scale) - Math.floor(y * scale);
-              ctx.fillRect(px, py, pw, ph);
-            }
-          }
-        }
-      }
-
-    } else if (viewMode === "pie") {
-      const sectors = computeRayPartition(colors, rightW, swatchH_view, 0.5, 0.5);
-
-      for (const sector of sectors) {
-        if (!sector.points || sector.points.length === 0) continue;
-        ctx.beginPath();
-        sector.points.forEach((pt, pIdx) => {
-          const px = rightX + pt[0];
-          const py = swatchY + pt[1];
-          if (pIdx === 0) {
-            ctx.moveTo(px, py);
-          } else {
-            ctx.lineTo(px, py);
-          }
-        });
-        ctx.closePath();
-
-        ctx.fillStyle = sector.color.hex;
-        ctx.fill();
-
-        // Elegant hairline ray partition divider
-        ctx.strokeStyle = darkMode ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
-    }
-
-    // 10. Trigger PNG file Download
-    const dateStr = new Date().toISOString().slice(0, 10);
-    try {
-      const url = canvas.toDataURL("image/png");
-      const link = document.createElement("a");
-      link.download = `palette_${dateStr}.png`;
-      link.href = url;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      resolve(canvas);
-    } catch (err) {
-      console.error("Failed to export card image due to security restrictions:", err);
-      resolve(canvas);
-    }
-  };
-
-  loadAllImages(images).then(loadedImages => {
-    drawAndDownload(loadedImages);
-  }).catch(err => {
-    console.error("Failed to preload images for palette card export. Exporting without image:", err);
-    drawAndDownload([]);
+    return;
+  }
+  const { cols, rows } = mode === "grid"
+    ? getViewGridDimensions(colors.length, viewport.width, viewport.height)
+    : { cols: 1, rows: colors.length };
+  colors.forEach((color, i) => {
+    const col = i % cols, row = Math.floor(i / cols);
+    const x = Math.round(col * width / cols), y = Math.round(row * height / rows);
+    ctx.fillStyle = color.hex;
+    ctx.fillRect(x, y, Math.round((col + 1) * width / cols) - x, Math.round((row + 1) * height / rows) - y);
   });
-  });
+}
+
+async function loadAbstract(svg: string, source: UploadedImage) {
+  const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
+  if (root.localName !== "svg") throw new Error("抽象图尚未就绪，请再试一次。");
+  root.setAttribute("width", String(source.width));
+  root.setAttribute("height", String(source.height));
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(root)], { type: "image/svg+xml" }));
+  try {
+    return await loadImage(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function downloadPaletteCard(
+  colors: PaletteColor[], images: UploadedImage[], activeIndex: number, darkMode = false,
+  viewMode: ViewMode = "slice", largeReferencePalette: PaletteColor[] = [], options: CardOptions = {}
+): Promise<HTMLCanvasElement | null> {
+  if (!colors.length) return null;
+  const active = images[activeIndex] ?? images[0];
+  const others = images.filter(image => image !== active && !image.id.startsWith("sample-"));
+  const main = active && await (options.abstractSvg ? loadAbstract(options.abstractSvg, active) : loadImage(active.url));
+
+  const margin = 36, gap = 28;
+  const sourceWidth = main ? Math.max(130, Math.min(780, Math.round(680 * main.width / main.height))) : 0;
+  const sourceHeight = main ? Math.max(160, Math.min(800, Math.round(sourceWidth * main.height / main.width))) : 480;
+  const panelWidth = 460;
+  const width = margin * 2 + (main ? sourceWidth + gap : 0) + panelWidth;
+  const availableWidth = width - margin * 2;
+  // Keep contact sheets for large batches within mobile canvas limits.
+  const thumbSize = Math.min(96, Math.floor(Math.sqrt(availableWidth * 1000 / Math.max(1, others.length))));
+  const columns = Math.max(1, Math.floor(availableWidth / (thumbSize + 4)));
+  const contactHeight = Math.ceil(others.length / columns) * (thumbSize + 4);
+  const height = margin * 2 + sourceHeight + (others.length ? contactHeight + gap : 0) + (options.pinnedColor ? 42 : 0);
+  const canvas = document.createElement("canvas");
+  const resolution = Math.min(2, 4096 / Math.max(width, height));
+  canvas.width = Math.round(width * resolution);
+  canvas.height = Math.round(height * resolution);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("此浏览器无法建立色卡画布。");
+  ctx.scale(resolution, resolution);
+  ctx.fillStyle = darkMode ? "#090909" : "#FAF9F5";
+  ctx.fillRect(0, 0, width, height);
+
+  if (main) {
+    const ratio = Math.min(sourceWidth / main.width, sourceHeight / main.height);
+    const w = main.width * ratio, h = main.height * ratio;
+    ctx.drawImage(main, margin + (sourceWidth - w) / 2, margin + (sourceHeight - h) / 2, w, h);
+    // Use the same reference colors as the preview, with dots spaced for short images.
+    const dotCount = Math.min(12, largeReferencePalette.length, Math.floor(h / 22));
+    for (let i = 0; i < dotCount; i++) {
+      const index = Math.round(i * (largeReferencePalette.length - 1) / Math.max(1, dotCount - 1));
+      ctx.fillStyle = largeReferencePalette[index].hex;
+      ctx.beginPath();
+      ctx.arc(margin + sourceWidth + gap / 2, margin + (sourceHeight - h) / 2 + (i + 0.5) * h / dotCount, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.save();
+  ctx.translate(main ? margin + sourceWidth + gap : margin, margin);
+  drawSwatches(ctx, colors, viewMode, panelWidth, sourceHeight, options);
+  ctx.restore();
+
+  for (let i = 0; i < others.length; i++) {
+    const img = await loadImage(others[i].url);
+    const ratio = Math.min(thumbSize / img.width, thumbSize / img.height);
+    const w = img.width * ratio, h = img.height * ratio;
+    const x = margin + (i % columns) * (thumbSize + 4);
+    const y = margin + sourceHeight + gap + Math.floor(i / columns) * (thumbSize + 4);
+    ctx.drawImage(img, x + (thumbSize - w) / 2, y + (thumbSize - h) / 2, w, h);
+  }
+
+  if (options.pinnedColor) {
+    const y = height - margin - 16;
+    ctx.fillStyle = options.pinnedColor;
+    ctx.fillRect(margin, y, 20, 20);
+    ctx.fillStyle = darkMode ? "#ffffff" : "#222222";
+    ctx.font = "16px monospace";
+    ctx.textBaseline = "middle";
+    ctx.fillText(options.pinnedColor.toUpperCase(), margin + 30, y + 10);
+  }
+
+  const base = (active?.name ?? "拾色者").replace(/\.[a-z0-9]{1,5}$/i, "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").slice(0, 75);
+  const filename = `${base}-${options.abstractSvg ? "抽象-" : ""}${viewNames[viewMode]}-${colors.length}色.png`;
+  await downloadPng(canvas, filename, options.copyToClipboard);
+  return canvas;
 }
