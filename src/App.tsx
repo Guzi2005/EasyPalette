@@ -17,8 +17,6 @@ import {
   PieChart,
   Aperture,
   Wand2,
-  ChevronUp,
-  ChevronDown,
   Heart,
 } from "lucide-react";
 import { UploadedImage, PaletteColor } from "./types";
@@ -2149,7 +2147,10 @@ export default function App() {
             <button type="button" className="gleaner-album-tab" aria-expanded={!albumCollapsed}
               aria-controls="image-album" title={albumCollapsed ? "展开相册" : "收起相册"}
               onClick={() => setAlbumCollapsed(value => !value)}>
-              {albumCollapsed ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              <svg width="22" height="10" viewBox="0 0 22 10" aria-hidden="true" focusable="false">
+                <path d={albumCollapsed ? "M3 7 L11 3 L19 7" : "M3 3 L11 7 L19 3"}
+                  fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
             </button>
             <div id="image-album" className="gleaner-album-scroll" inert={albumCollapsed} aria-hidden={albumCollapsed}>
               <div ref={albumContents} className={mobileAlbum

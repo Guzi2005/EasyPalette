@@ -50,7 +50,8 @@ body, button, input, select, textarea, span, p, div, h1, h2, h3, h4, h5, h6 {
 .gleaner-album {
   --album-fill: white;
   --album-edge: #d7d5d1;
-  --album-ink: #484744;
+  --album-ink: #757575;
+  --album-hover: #eeeeee;
   flex: none;
   position: relative;
   z-index: 40;
@@ -60,7 +61,8 @@ body, button, input, select, textarea, span, p, div, h1, h2, h3, h4, h5, h6 {
 .gleaner-album[data-dark="true"] {
   --album-fill: #1a1917;
   --album-edge: #42413f;
-  --album-ink: #e0dfdb;
+  --album-ink: #aaaaaa;
+  --album-hover: #333333;
 }
 .gleaner-album[data-open="true"] { height: min(var(--album-height), 40%); }
 .gleaner-album[data-mobile="true"] { position: absolute; inset: auto 0 0; }
@@ -83,7 +85,7 @@ body, button, input, select, textarea, span, p, div, h1, h2, h3, h4, h5, h6 {
   background: var(--album-fill);
   cursor: pointer;
 }
-.gleaner-album-tab:hover, .gleaner-album-tab:focus-visible { color: var(--album-fill); background: var(--album-ink); }
+.gleaner-album-tab:hover, .gleaner-album-tab:focus-visible { background: var(--album-hover); }
 .gleaner-abstract-options { width: max-content; max-width: min(230px, calc(100vw - 80px)); }
 .gleaner-export-notice { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 100; color: white; background: #252421; border-radius: 16px; padding: 7px 16px; pointer-events: none; }
 .gleaner-qr-dialog { margin: auto; padding: 0; max-width: min(88vw, 400px); max-height: 90dvh; overflow: auto; color: #222; background: white; box-shadow: 0 12px 64px #0005; }
