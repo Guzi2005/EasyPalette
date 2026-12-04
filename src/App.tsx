@@ -240,6 +240,12 @@ const getLuma = (hex: string) => {
   return 0.299 * r + 0.587 * g + 0.114 * b;
 };
 
+const sampleArtworks = [
+  { file: "ryland-irises.webp", name: "摘鸢尾花的女子" },
+  { file: "song-of-the-angels.png", name: "Song of the Angels (1881)" },
+  { file: "ink-cats.webp", name: "国画猫咪" },
+];
+
 export default function App() {
   const [images, setImages] = useState<UploadedImage[]>([]);
   const [samplesMap, setSamplesMap] = useState<SampleMapItem[][]>([]);
@@ -437,6 +443,7 @@ export default function App() {
 
   // Mobile responsive layout detection
   const [isMobile, setIsMobile] = useState<boolean>(false);
+  const [mobileAlbum, setMobileAlbum] = useState(false);
   const [isLandscape, setIsLandscape] = useState<boolean>(false);
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     const saved = localStorage.getItem("spectrum-sidebar-width");
@@ -453,6 +460,7 @@ export default function App() {
       const mobile = w < 768 || (w < 1024 && h < 600) || (isTouch && (w < 1024 || h < 768));
       const landscape = mobile && (w > h || (isLandscapeMedia && h < 650));
       setIsMobile(mobile);
+      setMobileAlbum(mobile && (w < 768 || window.matchMedia("(pointer: coarse)").matches));
       setIsLandscape(landscape);
       if (mobile && !userChangedViewModeRef.current) {
         setViewMode("grid");
@@ -511,48 +519,39 @@ export default function App() {
     return () => observer.disconnect();
   }, [viewMode]);
 
-  // Load a premium default art image on mount
   useEffect(() => {
     let active = true;
     const revision = imageRevision.current;
-    const loadDefaultImage = async () => {
-      const defaultUrl = import.meta.env.BASE_URL + "artwork.jpg";
-      try {
-        const img = await loadImage(defaultUrl);
-        if (!active || revision !== imageRevision.current) return;
-        const defaultImgObj: UploadedImage = {
-          id: "default",
-          name: "artwork.jpg",
-          url: defaultUrl,
-          width: img.width,
-          height: img.height,
-        };
-        const defaultSamples = sampleImagePixels(img, 0, "artwork.jpg");
-        setImages([defaultImgObj]);
-        setSamplesMap([defaultSamples]);
-        setActiveIndex(0);
-        if (window.innerWidth < 768) {
-          setAlbumCollapsed(true);
-        }
-      } catch (e) {
-        console.error("Failed to load default image:", e);
+    async function loadSamples() {
+      const results = await Promise.allSettled(sampleArtworks.map(async artwork => {
+        const url = import.meta.env.BASE_URL + "samples/" + artwork.file;
+        return { artwork, url, image: await loadImage(url) };
+      }));
+      if (!active || revision !== imageRevision.current) return;
+
+      const gallery: UploadedImage[] = [];
+      const samples: SampleMapItem[][] = [];
+      for (const result of results) {
+        if (result.status !== "fulfilled") continue;
+        const { artwork, url, image } = result.value;
+        samples.push(sampleImagePixels(image, gallery.length, artwork.name));
+        gallery.push({ id: "sample-" + artwork.file, name: artwork.name, url, width: image.width, height: image.height });
       }
-    };
-    loadDefaultImage();
+      setImages(gallery);
+      setSamplesMap(samples);
+      setActiveIndex(0);
+    }
+    void loadSamples();
     return () => { active = false; };
   }, []);
 
-  // Extract palette whenever images, samples or scale changes
+  // Each example has its own palette. Uploaded images can form a shared palette.
+  const showingSamples = images.length > 0 && images.every(image => image.id.startsWith("sample-"));
+  const sampleIndex = showingSamples ? activeIndex : null;
   useEffect(() => {
-    if (samplesMap.length === 0) {
-      setPalette([]);
-      return;
-    }
-
-    const combinedSamples = samplesMap.flat();
-    const newPalette = extractPalette(combinedSamples, scale);
-    setPalette(newPalette);
-  }, [samplesMap, scale]);
+    const pixels = sampleIndex === null ? samplesMap.flat() : samplesMap[sampleIndex];
+    setPalette(pixels?.length ? extractPalette(pixels, scale) : []);
+  }, [samplesMap, scale, sampleIndex]);
 
   // Extract large reference palette whenever activeIndex or samplesMap changes for right-panel and card stability
   useEffect(() => {
@@ -857,8 +856,7 @@ export default function App() {
     }
     imageRevision.current++;
 
-    const hasDefaultOnly = images.length === 1 && images[0].id === "default";
-    const baseImages = hasDefaultOnly ? [] : [...images];
+    const baseImages = showingSamples ? [] : [...images];
 
     for (let i = 0; i < imageFiles.length; i++) {
       const file = imageFiles[i];
@@ -886,7 +884,7 @@ export default function App() {
     }
 
     if (newImages.length > 0) {
-      if (hasDefaultOnly) {
+      if (showingSamples) {
         setImages(newImages);
         setSamplesMap(newSamplesList);
         setActiveIndex(0);
@@ -896,7 +894,7 @@ export default function App() {
         setSamplesMap(prev => [...prev, ...newSamplesList]);
         setActiveIndex(oldLength);
       }
-      if (isMobile) setAlbumCollapsed(true);
+      if (mobileAlbum) setAlbumCollapsed(true);
     }
     setIsExtracting(false);
   };
@@ -965,8 +963,8 @@ export default function App() {
 
     setActiveIndex(prev => {
       if (nextImages.length === 0) return 0;
-      if (prev >= nextImages.length) return nextImages.length - 1;
-      return prev;
+      if (indexToRemove < prev) return prev - 1;
+      return Math.min(prev, nextImages.length - 1);
     });
   };
 
@@ -2062,7 +2060,7 @@ export default function App() {
         }`}>
         
          {/* TOP VIEWPORT: ACTIVE IMAGE */}
-        <div className={`flex-grow w-full h-full flex flex-col items-center justify-center p-0 relative overflow-hidden ${isMobile && !albumCollapsed ? 'hidden' : 'flex'}`}>
+        <div className={`flex-grow w-full h-full flex flex-col items-center justify-center p-0 relative overflow-hidden ${mobileAlbum && !albumCollapsed ? 'hidden' : 'flex'}`}>
           {/* Extreme Colors Floating Left Panel */}
           {images.length > 0 && extremeColors.darkest && extremeColors.lightest && (() => {
             const darkestHex = extremeColors.darkest.hex;
@@ -2512,12 +2510,12 @@ export default function App() {
           )}
         </div>
 
-        {/* BOTTOM PORTION: SINGLE-ROW COMPACT HORIZONTAL ALBUM PREVIEW STRIP (COLLAPSIBLE) */}
+        {/* BOTTOM PORTION: COLLAPSIBLE IMAGE ALBUM */}
         {images.length > 0 && (
-          <div className={`relative flex flex-col z-40 ${isMobile && !albumCollapsed ? 'flex-1' : 'flex-shrink-0'}`}>
+          <div className={`relative flex flex-col z-40 ${mobileAlbum && !albumCollapsed ? 'flex-1 min-h-0' : 'flex-shrink-0 max-h-[40%]'}`}>
             {/* Elegant toggle handle tab (strictly inside, no text) */}
             {!albumCollapsed && (
-              <div className="absolute top-1.5 left-1/2 -translate-x-1/2 z-30">
+              <div className={mobileAlbum ? "absolute top-1.5 left-1/2 -translate-x-1/2 z-30" : "absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30"}>
                 <button
                   onClick={() => setAlbumCollapsed(true)}
                   className={`p-1 rounded-full border shadow-xs transition-all cursor-pointer select-none ${
@@ -2525,7 +2523,7 @@ export default function App() {
                       ? "bg-[#1C1C1E] border-neutral-800 text-neutral-400 hover:text-white" 
                       : "bg-white border-neutral-200 text-neutral-500 hover:text-neutral-950"
                   }`}
-                  title="收起相册"
+                  aria-expanded={true} aria-controls="image-album" title="收起相册"
                 >
                   <ChevronDown className="w-3.5 h-3.5" />
                 </button>
@@ -2541,18 +2539,16 @@ export default function App() {
                       ? "bg-[#1C1C1E] border-neutral-800 text-neutral-400 hover:text-white" 
                       : "bg-white border-neutral-200 text-neutral-500 hover:text-neutral-950"
                   }`}
-                  title="展开相册"
+                  aria-expanded={false} aria-controls="image-album" title="展开相册"
                 >
                   <ChevronUp className="w-3.5 h-3.5" />
                 </button>
               </div>
             )}
 
-            <div className={`transition-all duration-300 ease-in-out ${
-              albumCollapsed 
-                ? "h-0 opacity-0 pointer-events-none border-t-0 py-0" 
-                : (isMobile ? "flex-1 opacity-100 border-t" : "h-24 opacity-100 border-t")
-            } ${isMobile && !albumCollapsed ? "grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 gap-2 p-4 content-start overflow-y-auto" : "flex items-center px-6 gap-3 overflow-x-auto"} scrollbar-none select-none ${
+            <div id="image-album" hidden={albumCollapsed} className={`min-h-0 border-t select-none ${albumCollapsed ? "hidden" : mobileAlbum
+              ? "flex-1 grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 gap-2 p-4 content-start overflow-y-auto"
+              : "flex flex-wrap content-start gap-3 px-4 py-3 overflow-y-auto"} ${
               darkMode ? "bg-[#1A1917] border-neutral-800/60" : "bg-white border-neutral-200/50"
             }`}>
               {images.map((image, idx) => {
@@ -2560,11 +2556,16 @@ export default function App() {
                 return (
                   <div
                     key={image.id}
+                    title={image.name}
                     onClick={() => {
                       setActiveIndex(idx);
-                      if (isMobile) setAlbumCollapsed(true);
+                      setHoveredColor(null);
+                      setHoveredIndex(null);
+                      setPinnedColor(null);
+                      setPinnedIndex(null);
+                      if (mobileAlbum) setAlbumCollapsed(true);
                     }}
-                    className={`relative ${isMobile && !albumCollapsed ? 'aspect-square w-full h-auto' : 'h-16 w-16'} flex-shrink-0 cursor-pointer transition-all border group ${
+                    className={`relative ${mobileAlbum && !albumCollapsed ? 'aspect-square w-full h-auto' : 'h-16 w-16'} flex-shrink-0 cursor-pointer transition-all border group ${
                       isActive 
                         ? (darkMode ? "border-white ring-2 ring-white" : "border-neutral-950 ring-2 ring-neutral-950") 
                         : (darkMode ? "border-neutral-800 hover:border-neutral-600 bg-neutral-900" : "border-neutral-200 hover:border-neutral-400 bg-neutral-50")
@@ -2572,7 +2573,7 @@ export default function App() {
                   >
                     <img
                       src={image.url}
-                      alt=""
+                      alt={image.name}
                       className="w-full h-full object-cover select-none"
                       referrerPolicy="no-referrer"
                       crossOrigin="anonymous"
@@ -2594,7 +2595,7 @@ export default function App() {
 
               <div
                 onClick={() => fileInputRef.current?.click()}
-                className={`${isMobile && !albumCollapsed ? 'aspect-square w-full h-auto' : 'h-16 w-16'} flex-shrink-0 border border-dashed flex items-center justify-center cursor-pointer transition-colors ${
+                className={`${mobileAlbum && !albumCollapsed ? 'aspect-square w-full h-auto' : 'h-16 w-16'} flex-shrink-0 border border-dashed flex items-center justify-center cursor-pointer transition-colors ${
                   darkMode 
                     ? "border-neutral-800 hover:border-neutral-600 bg-neutral-900/30 text-neutral-500" 
                     : "border-neutral-300 hover:border-neutral-800 bg-neutral-50 text-neutral-400"
