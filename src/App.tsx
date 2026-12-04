@@ -251,6 +251,14 @@ const grainSizes = [
   { label: "极粗", columns: 16 },
 ];
 
+type Notice = {
+  kind: "progress" | "success" | "error";
+  message: string;
+  copiedIndex?: number | string;
+  copiedHex?: string;
+  copiedAll?: boolean;
+};
+
 export default function App() {
   const [images, setImages] = useState<UploadedImage[]>([]);
   const [samplesMap, setSamplesMap] = useState<SampleMapItem[][]>([]);
@@ -274,9 +282,9 @@ export default function App() {
   const [hoveredIndex, setHoveredIndex] = useState<number | string | null>(null);
   const [pinnedColor, setPinnedColor] = useState<PaletteColor | null>(null);
   const [pinnedIndex, setPinnedIndex] = useState<number | string | null>(null);
-  const [copiedIndex, setCopiedIndex] = useState<number | string | null>(null);
-  const [copiedHex, setCopiedHex] = useState<string | null>(null);
-  const [copiedAll, setCopiedAll] = useState<boolean>(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const copiedIndex = notice?.copiedIndex ?? null;
+  const copyRequest = useRef(0);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [albumCollapsed, setAlbumCollapsed] = useState<boolean>(() => {
     if (typeof window !== "undefined" && window.innerWidth < 768) return true;
@@ -404,7 +412,6 @@ export default function App() {
 
   // Logo interaction & reward configuration
   const [qrDialog, setQrDialog] = useState<"coffee" | "share" | null>(null);
-  const [exportNotice, setExportNotice] = useState("");
   const exporting = useRef(false);
   const abstractSvgRef = useRef<SVGSVGElement>(null);
   const albumContents = useRef<HTMLDivElement>(null);
@@ -420,10 +427,10 @@ export default function App() {
     return () => observer.disconnect();
   }, [hasImages]);
   useEffect(() => {
-    if (!exportNotice || exporting.current) return;
-    const timer = window.setTimeout(() => setExportNotice(""), 3500);
+    if (!notice || notice.kind === "progress") return;
+    const timer = window.setTimeout(() => setNotice(null), 2500);
     return () => window.clearTimeout(timer);
-  }, [exportNotice]);
+  }, [notice]);
   const [showLikeTag, setShowLikeTag] = useState<boolean>(false);
   const [hasCompletedOnce, setHasCompletedOnce] = useState<boolean>(false);
   const [logoHovered, setLogoHovered] = useState<boolean>(false);
@@ -991,30 +998,32 @@ export default function App() {
     setActiveIndex(0);
   };
 
+  const copyHexText = async (text: string, index?: number | string) => {
+    const request = ++copyRequest.current;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (request !== copyRequest.current) return;
+      setNotice({ kind: "success", message: index === undefined ? "已复制全部色号" : `已复制色号 ${text}`,
+        copiedIndex: index, copiedHex: index === undefined ? undefined : text, copiedAll: index === undefined });
+    } catch {
+      if (request === copyRequest.current) setNotice({ kind: "error", message: "复制失败，请检查剪贴板权限。" });
+    }
+  };
+
   const copyColor = (color: PaletteColor, index: number | string) => {
-    navigator.clipboard.writeText(color.hex);
-    setCopiedIndex(index);
-    setCopiedHex(color.hex);
     setPinnedColor(color);
     setPinnedIndex(index);
-    setTimeout(() => setCopiedIndex(null), 1500);
-    setTimeout(() => setCopiedHex(null), 2000);
+    void copyHexText(color.hex, index);
   };
 
   const copyAllColors = () => {
-    if (palette.length === 0) return;
-    const allHexes = palette.map(c => c.hex).join(", ");
-    navigator.clipboard.writeText(allHexes);
-    setCopiedAll(true);
-    setCopiedHex("ALL_COLORS");
-    setTimeout(() => setCopiedAll(false), 2000);
-    setTimeout(() => setCopiedHex(null), 2000);
+    if (palette.length) void copyHexText(palette.map(color => color.hex).join(", "));
   };
 
   const exportView = async (screenshot: boolean) => {
     if (exporting.current) return;
     exporting.current = true;
-    setExportNotice(screenshot ? "正在生成截图…" : "正在生成色卡…");
+    setNotice({ kind: "progress", message: screenshot ? "正在生成截图…" : "正在生成色卡…" });
     try {
       if (screenshot) {
         const { captureWorkspace } = await import("./utils/workspaceScreenshot");
@@ -1032,10 +1041,10 @@ export default function App() {
         });
         if (!canvas) throw new Error("尚无可下载的色卡。");
       }
-      setExportNotice(screenshot ? "截图已下载" : "色卡已下载");
+      setNotice({ kind: "success", message: screenshot ? "截图已下载" : "色卡已下载" });
     } catch (error) {
       console.error("导出失败", error);
-      setExportNotice(error instanceof Error && error.message.startsWith("抽象图") ? error.message : "导出失败，请重试。");
+      setNotice({ kind: "error", message: error instanceof Error && error.message.startsWith("抽象图") ? error.message : "导出失败，请重试。" });
     } finally {
       exporting.current = false;
     }
@@ -1064,17 +1073,12 @@ export default function App() {
   };
 
   const handleExtremeClick = (color: PaletteColor, isDarkest: boolean) => {
-    navigator.clipboard.writeText(color.hex);
-    setCopiedIndex(isDarkest ? "extreme-dark" : "extreme-light");
-    setCopiedHex(color.hex);
-    setPinnedColor(color);
-    setPinnedIndex(isDarkest ? "extreme-dark" : "extreme-light");
-    setTimeout(() => setCopiedIndex(null), 1500);
-    setTimeout(() => setCopiedHex(null), 2000);
+    copyColor(color, isDarkest ? "extreme-dark" : "extreme-light");
   };
 
   const handleImageLoadForHover = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
+    if (img.id !== "active-image-render") return;
     const canvas = document.createElement("canvas");
     canvas.width = img.naturalWidth || 100;
     canvas.height = img.naturalHeight || 100;
@@ -1202,7 +1206,6 @@ export default function App() {
     return null;
   };
 
-  // Tap or click color picker on image (only pins color, does not copy or pop indicators)
   const handleImageTapOrClick = (clientX: number, clientY: number) => {
     const result = sampleColorAtPoint(clientX, clientY);
     if (!result) return;
@@ -1232,7 +1235,7 @@ export default function App() {
       nineToneCoord: [0, 0],
     };
 
-    // Pin color as requested
+    if (showAbstract) void copyHexText(hex, "image-picked");
     setPinnedColor(pickedCol);
     setPinnedIndex("image-picked");
   };
@@ -1541,7 +1544,7 @@ export default function App() {
   };
 
   const renderActions = (vertical: boolean) => <ToolbarActions vertical={vertical} hasImages={hasImages}
-    darkMode={darkMode} copiedAll={copiedAll} onUpload={() => fileInputRef.current?.click()} onCopy={copyAllColors}
+    darkMode={darkMode} copiedAll={notice?.copiedAll === true} onUpload={() => fileInputRef.current?.click()} onCopy={copyAllColors}
     onDownload={() => void exportView(false)} onScreenshot={() => void exportView(true)}
     onShare={() => setQrDialog("share")} onClear={clearAll} />;
 
@@ -1934,6 +1937,7 @@ export default function App() {
                       referrerPolicy="no-referrer"
                       crossOrigin="anonymous"
                       onLoad={handleImageLoadForHover}
+                      onClick={event => handleImageTapOrClick(event.clientX, event.clientY)}
                       onMouseMove={handleImageMouseMove}
                       onMouseLeave={handleImageMouseLeave}
                     />
@@ -1954,12 +1958,17 @@ export default function App() {
                         ref={abstractSvgRef} data-export-vector="abstract"
                         viewBox={`0 0 ${abstractGridCols} ${abstractGridRows}`} 
                         className="max-w-full max-h-full object-contain select-none cursor-crosshair"
-                        onMouseMove={(e) => {
-                          const target = e.target as SVGElement;
-                          const fill = target.getAttribute('fill');
-                          if (fill) {
-                            setHoveredImagePixelColor(fill);
-                          }
+                        onMouseMove={event => setHoveredImagePixelColor((event.target as Element).getAttribute("fill"))}
+                        onClick={event => {
+                          const cell = event.target;
+                          if (!(cell instanceof SVGGeometryElement)) return;
+                          const hex = cell.getAttribute("fill");
+                          if (!hex) return;
+                          const bounds = cell.getBBox();
+                          copyColor({ hex, rgb: hexToRgb(hex), imageIndex: activeIndex, imageName: activeImage.name,
+                            x: (bounds.x + bounds.width / 2) * 100 / abstractGridCols,
+                            y: (bounds.y + bounds.height / 2) * 100 / abstractGridRows }, "image-picked");
+                          setHoveredImagePixelColor(hex);
                         }}
                         onMouseLeave={() => setHoveredImagePixelColor(null)}
                       >
@@ -2281,16 +2290,10 @@ export default function App() {
                 const target = e.target as HTMLElement;
                 if (target.closest("button")) return;
                 if (activeHex) {
-                  if (navigator.clipboard && navigator.clipboard.writeText) {
-                    navigator.clipboard.writeText(activeHex).catch(() => {});
-                  }
+                  void copyHexText(activeHex, "bar-copied");
                   if (typeof navigator !== "undefined" && navigator.vibrate) {
                     try { navigator.vibrate(30); } catch {}
                   }
-                  setCopiedHex(activeHex);
-                  setCopiedIndex("bar-copied");
-                  setTimeout(() => setCopiedIndex(null), 1500);
-                  setTimeout(() => setCopiedHex(null), 2000);
                 }
               }}
               title={activeHex ? "轻触复制色号" : undefined}
@@ -2329,13 +2332,7 @@ export default function App() {
               <div className={`flex-1 flex ${(!isMobile && sidebarWidth < 270) ? "justify-start pl-6" : "justify-center"} items-center`}>
                 {copiedIndex !== null ? (
                   (() => {
-                    const hex = copiedIndex === "extreme-dark"
-                      ? extremeColors.darkest?.hex
-                      : copiedIndex === "extreme-light"
-                        ? extremeColors.lightest?.hex
-                        : typeof copiedIndex === "number" && palette[copiedIndex]
-                          ? palette[copiedIndex].hex
-                          : copiedHex || activeHex;
+                    const hex = notice?.copiedHex;
                     if (!hex) return <span className="text-neutral-300 tracking-widest text-xs">—</span>;
                     return (
                       <div className={`flex items-center gap-1.5 font-mono text-xs font-black animate-pulse ${activeHex ? barTextPrimary : "text-emerald-500"}`}>
@@ -3015,31 +3012,10 @@ export default function App() {
         </svg>
       )}
 
-      {/* Elegant Toast notification for copy feedback */}
-      <AnimatePresence>
-        {copiedHex && (
-          <motion.div
-            initial={{ opacity: 0, y: 16, x: "-50%" }}
-            animate={{ opacity: 1, y: 0, x: "-50%" }}
-            exit={{ opacity: 0, y: 12, x: "-50%" }}
-            transition={{ duration: 0.15, ease: "easeOut" }}
-            className={`fixed bottom-8 left-1/2 z-50 flex items-center gap-2 px-4 py-2.5 rounded-full shadow-lg font-mono text-xs font-bold tracking-wider select-none border ${
-              darkMode 
-                ? "bg-white text-neutral-950 border-neutral-200" 
-                : "bg-neutral-900 text-white border-neutral-850"
-            }`}
-          >
-            <Check className="w-3.5 h-3.5 text-emerald-500 stroke-[3px]" />
-            <span>
-              {copiedHex === "IMAGE_COPIED" || copiedHex === "ALL_COLORS"
-                ? "COPIED" 
-                : `已复制色号: ${copiedHex}`}
-            </span>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {exportNotice && <div role="status" data-export-exclude className="gleaner-export-notice">{exportNotice}</div>}
+      {notice && <div role="status" data-export-exclude className="gleaner-notice">
+        {notice.kind === "success" && <Check size={14} strokeWidth={3} color="#60d99a" aria-hidden="true" />}
+        <span>{notice.message}</span>
+      </div>}
       {qrDialog && <QRDialog kind={qrDialog} onClose={() => setQrDialog(null)} />}
 
     </div>

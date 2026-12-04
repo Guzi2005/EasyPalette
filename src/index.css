@@ -87,7 +87,26 @@ body, button, input, select, textarea, span, p, div, h1, h2, h3, h4, h5, h6 {
 }
 .gleaner-album-tab:hover, .gleaner-album-tab:focus-visible { background: var(--album-hover); }
 .gleaner-abstract-options { width: max-content; max-width: min(230px, calc(100vw - 80px)); }
-.gleaner-export-notice { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 100; color: white; background: #252421; border-radius: 16px; padding: 7px 16px; pointer-events: none; }
+.gleaner-notice {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 6px 12px;
+  border-radius: 16px;
+  background: #252421;
+  color: white;
+  font-size: 12px;
+  line-height: 16px;
+  pointer-events: none;
+}
+.gleaner-notice svg { flex: none; }
 .gleaner-qr-dialog { margin: auto; padding: 0; max-width: min(88vw, 400px); max-height: 90dvh; overflow: auto; color: #222; background: white; box-shadow: 0 12px 64px #0005; }
 .gleaner-qr-dialog::backdrop { background: #0009; }
 .gleaner-qr-dialog section { padding: 16px; }
