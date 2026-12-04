@@ -70,14 +70,15 @@ body, button, input, select, textarea, span, p, div, h1, h2, h3, h4, h5, h6 {
 .gleaner-album-tab {
   position: absolute;
   bottom: 100%;
-  left: clamp(16px, 7%, 52px);
+  left: 0;
   display: grid;
   place-items: center;
-  width: 44px;
+  width: clamp(80px, calc(44px + 7%), 96px);
   height: 25px;
   border: 1px solid var(--album-edge);
   border-bottom: 0;
-  border-radius: 8px 8px 0 0;
+  border-left: 0;
+  border-radius: 0 8px 0 0;
   color: var(--album-ink);
   background: var(--album-fill);
   cursor: pointer;
@@ -89,8 +90,9 @@ body, button, input, select, textarea, span, p, div, h1, h2, h3, h4, h5, h6 {
 .gleaner-qr-dialog::backdrop { background: #0009; }
 .gleaner-qr-dialog section { padding: 16px; }
 .gleaner-qr-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-.gleaner-qr-dialog header button { cursor: pointer; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #f1f0ee; }
-.gleaner-qr-dialog header button:hover { color: white; background: #242424; }
+.gleaner-qr-dialog .qr-close { cursor: pointer; display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #f1f0ee; }
+.gleaner-qr-dialog .qr-close:hover { color: white; background: #242424; }
+.gleaner-qr-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .gleaner-qr-dialog img { display: block; width: auto; max-width: 100%; max-height: 65dvh; margin: auto; object-fit: contain; }
 .gleaner-qr-dialog a { display: block; text-align: center; font-size: .85rem; text-decoration: underline; }
 .qr-retry { min-height: 140px; display: grid; place-content: center; gap: 10px; text-align: center; }
