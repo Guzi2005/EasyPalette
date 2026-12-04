@@ -241,6 +241,16 @@ const sampleArtworks = [
   { file: "ink-cats.webp", name: "国画猫咪" },
 ];
 
+const grainSizes = [
+  { label: "极细", columns: 128 },
+  { label: "细", columns: 96 },
+  { label: "偏细", columns: 64 },
+  { label: "中等", columns: 48 },
+  { label: "偏粗", columns: 32 },
+  { label: "粗", columns: 24 },
+  { label: "极粗", columns: 16 },
+];
+
 export default function App() {
   const [images, setImages] = useState<UploadedImage[]>([]);
   const [samplesMap, setSamplesMap] = useState<SampleMapItem[][]>([]);
@@ -1500,24 +1510,23 @@ export default function App() {
 
                 <div className={`relative z-10 h-4 w-[1px] ${darkMode ? "bg-neutral-800/60" : "bg-neutral-200"}`} />
 
-                {/* Density Selector */}
-                <div className="relative z-10 flex items-center gap-1.5 font-mono text-[10px]">
-                  <Grid className={`w-3.5 h-3.5 ${darkMode ? "text-neutral-400" : "text-neutral-500"}`} />
+                <div className="relative z-10 flex items-center gap-1.5 text-xs">
+                  <label htmlFor="abstract-grain-size">颗粒</label>
                   <div className={`flex items-center border rounded-none p-0.5 ${
                     darkMode ? "bg-[#1E1E1E] border-neutral-800/60 text-neutral-300" : "bg-neutral-50 border-neutral-200 text-neutral-700"
                   }`}>
-                    <select aria-label="抽象化密度"
+                    <select id="abstract-grain-size"
                       value={abstractDensity}
                       onChange={(e) => { e.stopPropagation(); setAbstractDensity(Number(e.target.value)); }}
-                      className="text-[10px] bg-transparent border-none font-bold cursor-pointer outline-none px-1.5 py-0.5"
+                      className="bg-transparent border-none font-bold cursor-pointer px-1 py-0.5"
                     >
-                      {[16, 24, 32, 48, 64, 96, 128].map((d) => (
+                      {grainSizes.map(({ label, columns }) => (
                         <option
-                          key={d}
-                          value={d}
+                          key={columns}
+                          value={columns}
                           className={darkMode ? "bg-[#121212] text-neutral-300" : "bg-white text-neutral-800"}
                         >
-                          {d}x{d}
+                          {label}
                         </option>
                       ))}
                     </select>
